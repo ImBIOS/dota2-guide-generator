@@ -215,13 +215,17 @@ export async function fetchEvidence(
   const ids = [...new Set(candidates.flat())];
   const matches = new Map<number, z.infer<typeof replayMatch>>();
   for (const batch of chunks(ids, 10)) {
-    const data = await stratzQuery(`{ matches(ids: [${batch.join(",")}]) {
+    const fields = `
       id startDateTime gameMode leagueId durationSeconds
       players { heroId position isVictory abilities { abilityId level } stats {
         itemPurchases { itemId time } networthPerMinute inventoryReport { neutral0 { itemId } }
       } }
-    } }`, z.object({ matches: z.array(replayMatch.nullable()) }));
-    for (const match of data.matches) {
+    `;
+    const data = await stratzQuery(`{ ${batch.map((id) => `m${id}: match(id: ${id}) { ${fields} }`).join("\n")} }`,
+      z.record(z.string(), replayMatch.nullable()));
+    for (const id of batch) {
+      const match = data[`m${id}`];
+      if (match === undefined || (match && match.id !== id)) throw new Error(`Unexpected STRATZ response for match ${id}.`);
       if (match && eligibleReplay(match, cohortStarts)) matches.set(match.id, match);
     }
   }
