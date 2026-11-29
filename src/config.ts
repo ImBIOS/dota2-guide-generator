@@ -1,32 +1,16 @@
-export interface HeroConfig {
-  id: number;
-  slug: string;
-  name: string;
-  roles: string[];
-  baselineWinRateSource: string;
-  baselineWinRate: number;
-}
+import { z } from "zod";
 
-export interface GeneratorConfig {
-  patch: string;
-  bracket: string;
-  bracketLabel: string;
-  takeWeeks: number;
-  gameModes: string[];
-  heroes: HeroConfig[];
-  thresholds: { minPickRate: number; minMatches: number };
-}
+const configSchema = z.object({
+  minMatches: z.number().int().min(2),
+  minChoiceMatches: z.number().int().min(2),
+  minPickRate: z.number().min(0).max(1),
+  samplesPerGuide: z.number().int().min(2).max(100),
+  evidencePageDepth: z.number().int().min(10).max(100),
+}).refine(({ minChoiceMatches, minMatches, samplesPerGuide, evidencePageDepth }) =>
+  minChoiceMatches <= minMatches && minMatches <= samplesPerGuide && samplesPerGuide <= evidencePageDepth);
+
+export type GeneratorConfig = z.infer<typeof configSchema>;
 
 export async function loadConfig(path = "config.json"): Promise<GeneratorConfig> {
-  const file = Bun.file(path);
-  if (!(await file.exists())) throw new Error(`config not found: ${path}`);
-  return (await file.json()) as GeneratorConfig;
-}
-
-export function impact(itemWinRate: number, baseline: number): number {
-  return +(itemWinRate - baseline).toFixed(1);
-}
-
-export function pct(n: number): string {
-  return `${(+n.toFixed(1))}%`;
+  return configSchema.parse(await Bun.file(path).json());
 }

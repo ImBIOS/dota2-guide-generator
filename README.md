@@ -1,39 +1,30 @@
-# dota2-guide-generator
+# Dota 2 support guides
 
-Data-driven Dota 2 hero guides in Xarthe's format. Public repo, no Steam credentials.
+Generate native Dota 2 builds and written guides for positions 4 and 5 across Valve's active hero roster.
 
-## How it works
+[Download the latest release](https://github.com/ImBIOS/dota2-guide-generator/releases/latest). See [Install the guides](publisher/README.md) for the local Steam setup.
 
-```
-Stratz GraphQL (STRATZ_API_TOKEN) ──┐
-                                    ├──► normalize ──► Xarthe template ──► guides/*.md + builds/*.json
-Dota2ProTracker HTML fallback ──────┘
-```
+## Generate guides
 
-- `src/index.ts` — CLI entry. Today: Bounty Hunter pos-4 only (v1 scope).
-- `src/stratz/` — GraphQL client + queries (Bearer token from `STRATZ_API_TOKEN`).
-- `src/d2pt/` — no-token fallback scraper (pro builds, same source used for the BH 7.42 guide).
-- `src/template/` — Xarthe renderer: Markdown guide + `saveGuide`-shaped build JSON
-  (matches Valve's `POST dota2.com/workshop/builds/save` payload).
-- `src/patch/` — patch watcher (`dota2.com/patches` version string).
-- `publisher/` — NOT in CI. Local-only scripts that take a logged-in Steam session
-  and POST save/publish. Never put Steam creds in GitHub Actions.
+Set `STRATZ_API_TOKEN` in your environment, then run:
 
-## Setup
-
-```bash
-bun install
-export STRATZ_API_TOKEN=your-default-token   # free at https://stratz.com/api
-bun run generate:bh
+```sh
+bun install --frozen-lockfile
+bun run generate
 ```
 
-Without a token the generator uses the D2PT fallback and marks numbers as estimates.
+Use `bun run generate --limit 8` to check the highest-ranked hero-role pairs. Output goes to `dist/` by default.
 
-## Daily run
+## Evidence
 
-`.github/workflows/daily.yml` — cron, generates guides, commits `guides/` + `builds/`
-artifacts. No Steam login, no secrets except `STRATZ_API_TOKEN`.
+- STRATZ Divine and Immortal ranked All Pick totals determine META order. The generator sorts by each hero's share of picks within the role and breaks ties by win rate.
+- The STRATZ guide feed provides the current-patch ranked All Pick replay sample. It supplies purchase events, net worth, ability points, and neutral inventory. This sample has different coverage from the aggregate META totals.
+- Phase headings show a typical net-worth benchmark, using the median at the end of the phase or at match end for shorter matches. Starting gold is the median observed spend. Boot and supply headings show observed timing and cost ranges. Neutral tiers use observed equip times.
+- Item tooltips give a buy or use condition, sample sizes, timing, and observed win rate. Impact is the difference from the eligible sample's win rate in percentage points. Purchase timing and observed outcomes describe the sample.
+- The manifest reports generated guides and insufficient-evidence pairs. Each item, skill route, and talent also has minimum sample requirements. The generator uses the current patch only.
 
-## Config
+## GitHub Actions
 
-`config.json` — heroes, roles, brackets, thresholds. v1: BH pos-4, Divine–Immortal.
+The `support-guides` workflow runs daily and on demand. One runner collects evidence in META order to respect STRATZ's IP restriction. Independent Valve requests run concurrently with a bounded pool. A separate job publishes the validated ZIP on the default branch after a full successful run. A limited run uploads an Actions artifact for inspection.
+
+The repository needs the `STRATZ_API_TOKEN` Actions secret for generation. GitHub Releases distribute the files. Dota 2 handles Steam Workshop publication under the signed-in account.

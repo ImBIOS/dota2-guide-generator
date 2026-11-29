@@ -5,11 +5,14 @@
   "private": true,
   "scripts": {
     "generate": "bun run src/index.ts",
-    "generate:bh": "bun run src/index.ts --hero bounty-hunter --role pos4",
-    "check": "bunx tsc --noEmit",
-    "fetch-schema": "bun run scripts/fetch-stratz-schema.ts"
+    "check": "tsc --noEmit",
+    "test": "bun test"
   },
   "devDependencies": {
-    "@types/bun": "latest"
+    "@types/bun": "latest",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }

@@ -1,31 +1,84 @@
-name: daily-guides
+name: support-guides
 
 on:
   schedule:
-    - cron: "0 2 * * *" # daily 02:00 UTC
+    - cron: "0 2 * * *"
   workflow_dispatch:
+    inputs:
+      limit:
+        description: "Smoke-test only this many hero-role pairs. Leave blank for a release."
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: support-guides
+  cancel-in-progress: false
 
 jobs:
   generate:
     runs-on: ubuntu-latest
-    concurrency:
-      group: daily-guides
-      cancel-in-progress: false
-    permissions:
-      contents: write
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-      - run: bun install
-      - run: bun run generate:bh
+      - run: bun install --frozen-lockfile
+      - run: bun run check && bun test
+      - name: Generate in META order
         env:
           STRATZ_API_TOKEN: ${{ secrets.STRATZ_API_TOKEN }}
-      - name: Commit artifacts
+          GUIDE_LIMIT: ${{ inputs.limit }}
         run: |
-          git config user.name "guide-bot"
-          git config user.email "guide-bot@users.noreply.github.com"
-          git add guides/ builds/
-          git diff --cached --quiet || git commit -m "daily guides: $(date -u +%F)"
-          git push
+          set -euo pipefail
+          args=()
+          if [[ -n "$GUIDE_LIMIT" ]]; then
+            args+=(--limit "$GUIDE_LIMIT")
+          fi
+          bun run generate "${args[@]}"
+      - name: Validate the native bundle
+        run: |
+          cd dist
+          zip -q -r ../dota2-support-guides.zip manifest.json builds guides
+          cd ..
+          temporary_steam="$(mktemp -d)"
+          mkdir -p "$temporary_steam/userdata/1/570"
+          python3 publisher/install.py --zip dota2-support-guides.zip --steam-root "$temporary_steam" --account 1
+          python3 publisher/install.py --zip dota2-support-guides.zip --steam-root "$temporary_steam" --account 1 --dry-run
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: support-guides
+          path: |
+            dota2-support-guides.zip
+            dist/manifest.json
+          if-no-files-found: warn
+
+  publish:
+    if: github.ref == 'refs/heads/main' && inputs.limit == ''
+    needs: generate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: support-guides
+      - name: Publish the verified bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="support-guides-${GITHUB_RUN_ID}"
+          patch="$(jq -r .patch dist/manifest.json)"
+          guides="$(jq '.guides | length' dist/manifest.json)"
+          missing="$(jq '.missing | length' dist/manifest.json)"
+          /usr/bin/printf 'Patch %s. %s guides generated. %s hero-role pairs lacked sufficient evidence. See manifest.json for coverage.\n' "$patch" "$guides" "$missing" > release-notes.md
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Dota 2 support guides · $patch · $(date -u +%F)" --notes-file release-notes.md
+          fi
+          if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == true ]]; then
+            gh release upload "$tag" dota2-support-guides.zip dist/manifest.json --clobber
+            gh release edit "$tag" --draft=false --latest
+          fi
