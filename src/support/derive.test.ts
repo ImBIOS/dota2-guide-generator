@@ -10,7 +10,7 @@ const entry: MetaEntry = {
 const patch = "7.42a";
 const tiers = new Map([[1, "0:00"], [2, "15:00"], [3, "30:00"], [4, "50:00"]]);
 const generatedAt = "2026-11-29T00:00:00.000Z";
-const config = { minMatches: 5, minChoiceMatches: 3, minPickRate: 0.05, samplesPerGuide: 40, evidencePageDepth: 100 };
+const config = { minMatches: 5, minChoiceMatches: 3, minPickRate: 0.05, samplesPerGuide: 40, evidenceMatches: 5_000 };
 const items = new Map<number, Item>([
   [1, { id: 1, key: "item_force_staff", name: "Force Staff", cost: 2_200, tier: -1 }],
   [2, { id: 2, key: "item_branches", name: "Iron Branch", cost: 50, tier: -1 }],

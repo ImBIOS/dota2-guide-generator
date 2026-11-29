@@ -3,5 +3,5 @@
   "minChoiceMatches": 3,
   "minPickRate": 0.05,
   "samplesPerGuide": 40,
-  "evidencePageDepth": 100
+  "evidenceMatches": 5000
 }

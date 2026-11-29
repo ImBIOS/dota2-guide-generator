@@ -23,6 +23,8 @@ const neutralTiers = new Map([...new Set([...itemIndex.values()].map(({ tier }) 
   .map((tier) => [tier, unlocks.get(tier)]));
 const abilities = new Map<number, Awaited<ReturnType<typeof fetchAbilities>>>();
 const targets = order.slice(0, limit);
+const evidenceMatches = limit === undefined ? config.evidenceMatches :
+  Math.min(config.evidenceMatches, Math.max(500, limit * 60));
 const manifest = {
   schemaVersion: 1,
   patch: live.name,
@@ -32,21 +34,21 @@ const manifest = {
   fullRoster: limit === undefined,
   requested: targets.length,
   guides: [] as {
-    hero: string; heroId: number; position: number; rank: number; matches: number; replaySample: number;
+    hero: string; heroId: number; position: number; rank: number; matches: number; replaySample: number; replayWins: number;
     build: string; guide: string;
   }[],
   missing: [] as {
-    hero: string; heroId: number; position: number; rank: number; matches: number; replaySample: number; reason: string;
+    hero: string; heroId: number; position: number; rank: number; matches: number; replaySample: number; replayWins: number; reason: string;
   }[],
 };
 
 await Promise.all([mkdir(resolve(output, "builds"), { recursive: true }), mkdir(resolve(output, "guides"), { recursive: true })]);
 console.log(`Patch ${live.name}. Evaluating ${targets.length} hero-role pairs in META order.`);
+const samples = await fetchEvidence(targets.filter((entry) => entry.matches >= config.minMatches),
+  live.cohortStarts, config, evidenceMatches);
 for (let offset = 0; offset < targets.length; offset += 4) {
   const batch = targets.slice(offset, offset + 4);
-  const needed = batch.filter((entry) => entry.matches >= config.minMatches);
-  const results = needed.length ? await fetchEvidence(needed, live.cohortStarts, config) : [];
-  const samples = new Map(results.map(({ entry, sample }) => [entry.rank, sample]));
+  const results = batch.map((entry) => ({ entry, sample: samples.get(entry.rank) ?? [] }));
   const itemIds = results.flatMap(({ sample }) => sample.flatMap(({ purchases, neutrals }) =>
     [...purchases, ...neutrals].map(({ id }) => id)));
   const heroDetails = [...new Map(results.filter(({ entry, sample }) =>
@@ -56,11 +58,10 @@ for (let offset = 0; offset < targets.length; offset += 4) {
     mapConcurrent(heroDetails, 4, async (hero) => { abilities.set(hero.id, await fetchAbilities(hero)); }),
   ]);
 
-  for (const entry of batch) {
-    const sample = samples.get(entry.rank) ?? [];
+  for (const { entry, sample } of results) {
     const record = {
       hero: entry.hero.name, heroId: entry.hero.id, position: entry.position, rank: entry.rank,
-      matches: entry.matches, replaySample: sample.length,
+      matches: entry.matches, replaySample: sample.length, replayWins: sample.filter(({ win }) => win).length,
     };
     const guide = deriveGuide(entry, live.name, generatedAt, sample, items, abilities.get(entry.hero.id) ?? new Map(), config, neutralTiers);
     if (!guide) {

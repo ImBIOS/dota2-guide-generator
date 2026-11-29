@@ -67,8 +67,8 @@ function cohort(guide: SupportGuide): string[] {
   return [
     `Patch ${guide.patch}. STRATZ Divine and Immortal ranked All Pick totals for position ${guide.position}. ${number.format(guide.matches)} matches, ${number.format(guide.wins)} wins (${rate(guide.wins, guide.matches)}).`,
     `Meta rank #${number.format(guide.rank)} across hero and position pairs. Ranked by pick rate within each position, then by win rate.`,
-    `Replay coverage. ${number.format(guide.sampleMatches)} current-patch, non-league ranked All Pick replays from the STRATZ guide feed for ${guide.hero.name} at position ${guide.position}.`,
-    "STRATZ supplies match evidence. Valve supplies game data. Impact is the item's win rate minus the baseline win rate among eligible matches, in percentage points.",
+    `Replay coverage. ${number.format(guide.sampleMatches)} current-patch ranked All Pick replays from public matches with a Divine-or-higher average rank for ${guide.hero.name} at position ${guide.position}.`,
+    "OpenDota supplies the match pool, STRATZ supplies the replay evidence, and Valve supplies game data. Impact is the item's win rate minus the baseline win rate among eligible replays, in percentage points.",
     `Generated ${guide.generatedAt}.`,
   ];
 }

@@ -5,9 +5,9 @@ const configSchema = z.object({
   minChoiceMatches: z.number().int().min(2),
   minPickRate: z.number().min(0).max(1),
   samplesPerGuide: z.number().int().min(2).max(100),
-  evidencePageDepth: z.number().int().min(10).max(100),
-}).refine(({ minChoiceMatches, minMatches, samplesPerGuide, evidencePageDepth }) =>
-  minChoiceMatches <= minMatches && minMatches <= samplesPerGuide && samplesPerGuide <= evidencePageDepth);
+  evidenceMatches: z.number().int().min(100).max(10_000),
+}).refine(({ minChoiceMatches, minMatches, samplesPerGuide }) =>
+  minChoiceMatches <= minMatches && minMatches <= samplesPerGuide);
 
 export type GeneratorConfig = z.infer<typeof configSchema>;
 

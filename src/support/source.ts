@@ -21,17 +21,19 @@ const replayHeader = z.object({
   leagueId: natural.nullish(),
   durationSeconds: natural,
 });
-const guidePlayer = z.object({
+const playerHeader = z.object({
   heroId: positive,
   position: z.string().nullish(),
   isVictory: z.boolean(),
 });
-const guideReplay = z.object({
-  matchId: positive,
-  match: replayHeader.nullish(),
-});
-const guideRows = nullableList(z.object({ guides: nullableList(guideReplay) }));
-const replayPlayer = guidePlayer.extend({
+const publicMatchPage = z.array(z.object({
+  match_id: positive,
+  start_time: positive,
+  avg_rank_tier: natural.nullish(),
+  lobby_type: natural,
+  game_mode: natural,
+}));
+const replayPlayer = playerHeader.extend({
   abilities: nullableList(z.object({ abilityId: natural, level: natural })),
   stats: z.object({
     networthPerMinute: numberList,
@@ -164,20 +166,37 @@ function eligibleReplay(match: z.infer<typeof replayHeader>, cohortStarts: numbe
     (match.gameMode === "ALL_PICK_RANKED" || match.gameMode === 22);
 }
 
-async function discover(entries: MetaEntry[], cohortStarts: number, config: GeneratorConfig) {
-  const detail = "matchId match { startDateTime gameMode leagueId durationSeconds }";
-  const data = await stratzQuery(`{ heroStats {
-    ${entries.map(({ hero, position }, index) => `r${index}: guide(heroId: ${hero.id}, positionId: POSITION_${position}, isPro: false, take: ${config.evidencePageDepth}) {
-      guides(take: ${config.evidencePageDepth}) { ${detail} }
-    }`).join("\n")}
-  } }`, z.object({ heroStats: z.record(z.string(), guideRows) }));
-  return entries.map(({ hero, position }, index) => {
-    if (!(`r${index}` in data.heroStats)) throw new Error(`Missing STRATZ guide response for ${hero.name} pos ${position}.`);
-    const ids = (data.heroStats[`r${index}`] ?? []).flatMap((row) =>
-      (row.guides ?? []).filter(({ match }) => match && eligibleReplay(match, cohortStarts))
-        .map((entry) => entry.matchId));
-    return [...new Set(ids)].slice(0, config.samplesPerGuide);
-  });
+async function fetchPublicMatchPage(url: URL) {
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(url, {
+      headers: { "User-Agent": "dota2-guide-generator" }, signal: AbortSignal.timeout(30_000),
+    }).catch(() => null);
+    if (response?.ok) return publicMatchPage.parse(await response.json());
+    if (attempt >= 3 || (response && response.status < 500 && response.status !== 429)) {
+      throw new Error(`OpenDota public matches failed: ${response?.status ?? "network error"}.`);
+    }
+    const delay = response?.status === 429 ? Math.max(Number(response.headers.get("retry-after")) || 0, 60) : 2 ** attempt;
+    console.warn(`OpenDota public matches unavailable. Retrying in ${delay} seconds.`);
+    await Bun.sleep(delay * 1_000);
+  }
+}
+
+async function publicMatchIds(cohortStarts: number, limit: number): Promise<number[]> {
+  const url = new URL("https://api.opendota.com/api/publicMatches");
+  url.searchParams.set("min_rank", "70");
+  const ids = new Set<number>();
+  for (let cursor = Infinity; ids.size < limit;) {
+    const page = await fetchPublicMatchPage(url);
+    if (!page.length || page.every((match) => match.start_time < cohortStarts)) break;
+    if (page.some(({ match_id }) => match_id >= cursor)) throw new Error("OpenDota match cursor did not advance.");
+    for (const match of page) {
+      if (match.start_time >= cohortStarts && (match.avg_rank_tier ?? 0) >= 70 &&
+          match.lobby_type === 7 && match.game_mode === 22) ids.add(match.match_id);
+    }
+    cursor = Math.min(...page.map(({ match_id }) => match_id));
+    url.searchParams.set("less_than_match_id", String(cursor));
+  }
+  return [...ids].sort((a, b) => b - a).slice(0, limit);
 }
 
 function chunks<T>(values: T[], size: number): T[][] {
@@ -204,41 +223,44 @@ function playerEvidence(id: number, duration: number, player: z.infer<typeof rep
   };
 }
 
-type MatchGuideResult = { entry: MetaEntry; sample: SupportMatch[] };
-
 export async function fetchEvidence(
   entries: MetaEntry[],
   cohortStarts: number,
   config: GeneratorConfig,
-): Promise<MatchGuideResult[]> {
-  const candidates = await discover(entries, cohortStarts, config);
-  const ids = [...new Set(candidates.flat())];
-  const matches = new Map<number, z.infer<typeof replayMatch>>();
-  for (const batch of chunks(ids, 10)) {
-    const fields = `
-      id startDateTime gameMode leagueId durationSeconds
-      players { heroId position isVictory abilities { abilityId level } stats {
-        itemPurchases { itemId time } networthPerMinute inventoryReport { neutral0 { itemId } }
-      } }
-    `;
+  evidenceMatches = config.evidenceMatches,
+): Promise<Map<number, SupportMatch[]>> {
+  const ids = await publicMatchIds(cohortStarts, evidenceMatches);
+  if (!ids.length) throw new Error("OpenDota supplied no qualifying ranked matches for the current patch.");
+  console.log(`OpenDota supplied ${ids.length} ranked matches. Collecting evidence for both teams through STRATZ.`);
+  const targets = new Map(entries.map(({ hero, position, rank }) => [`${hero.id}:POSITION_${position}`, rank]));
+  const samples = new Map<number, SupportMatch[]>(entries.map(({ rank }) => [rank, []]));
+  const fields = `
+    id startDateTime gameMode leagueId durationSeconds
+    players { heroId position isVictory abilities { abilityId level } stats {
+      itemPurchases { itemId time } networthPerMinute inventoryReport { neutral0 { itemId } }
+    } }
+  `;
+  const batches = chunks(ids, 10);
+  for (const [index, batch] of batches.entries()) {
     const data = await stratzQuery(`{ ${batch.map((id) => `m${id}: match(id: ${id}) { ${fields} }`).join("\n")} }`,
       z.record(z.string(), replayMatch.nullable()));
     for (const id of batch) {
       const match = data[`m${id}`];
       if (match === undefined || (match && match.id !== id)) throw new Error(`Unexpected STRATZ response for match ${id}.`);
-      if (match && eligibleReplay(match, cohortStarts)) matches.set(match.id, match);
+      if (!match || !eligibleReplay(match, cohortStarts)) continue;
+      for (const player of match.players ?? []) {
+        const rank = targets.get(`${player.heroId}:${player.position}`);
+        const sample = rank === undefined ? undefined : samples.get(rank);
+        if (!sample || sample.length >= config.samplesPerGuide) continue;
+        const evidence = playerEvidence(id, match.durationSeconds, player);
+        if (evidence) sample.push(evidence);
+      }
     }
+    if ((index + 1) % 50 === 0) console.log(`Checked ${Math.min((index + 1) * 10, ids.length)} of ${ids.length} replay candidates.`);
   }
-  return entries.map((entry, index) => ({
-    entry,
-    sample: candidates[index].flatMap((id) => {
-      const match = matches.get(id);
-      if (!match) return [];
-      const player = match.players?.find((p) => p.heroId === entry.hero.id && p.position === `POSITION_${entry.position}`);
-      const sample = player && playerEvidence(id, match.durationSeconds, player);
-      return sample ? [sample] : [];
-    }),
-  }));
+  const outcomes = new Set([...samples.values()].flatMap((sample) => sample.map(({ win }) => win)));
+  if (outcomes.size !== 2) throw new Error("The ranked replay sample needs both winning and losing supports.");
+  return samples;
 }
 
 export async function fetchNeutralUnlocks(family: string[]): Promise<Map<number, string>> {
