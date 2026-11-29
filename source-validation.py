@@ -1,17 +1,29 @@
-import json,os,urllib.request,urllib.error
+import json,os,re,time,urllib.request,urllib.error
+
 def query(q):
-    req=urllib.request.Request('https://api.stratz.com/graphql',data=json.dumps({'query':q}).encode(),headers={'Authorization':'Bearer '+os.environ['STRATZ_API_TOKEN'],'User-Agent':'STRATZ_API','Content-Type':'application/json'})
-    try:
-        with urllib.request.urlopen(req,timeout=45) as r: return json.load(r)
-    except urllib.error.HTTPError as e:
-        print(e.code,e.read().decode()[:400], flush=True); return {}
-for name,q in {
-'schema':'{ a:__type(name:"MatchPlayerInventoryObjectType"){fields{name}} b:__type(name:"HeroPositionTimeDetailType"){fields{name}} c:__type(name:"StratzQuery"){fields{name args{name}}} d:__type(name:"MatchType"){fields{name args{name}}} e:__type(name:"MatchPlayerType"){fields{name args{name}}} f:__type(name:"ConstantQuery"){fields{name args{name}}} }',
-'meta':'{constants{gameVersions{id name asOfDateTime}} heroStats{winGameVersion(take:1,bracketIds:[DIVINE,IMMORTAL],positionIds:[POSITION_4],gameModeIds:[ALL_PICK_RANKED]){heroId gameVersionId matchCount winCount}}}',
-'guides':'{ heroStats { a:guide(heroId:62,positionId:POSITION_4,isPro:false,take:25) { heroId matchCount guides(take:20) { matchId createdDateTime neutralItemIds match { startDateTime gameVersionId gameMode leagueId averageRank durationSeconds } matchPlayer { position isVictory heroId } } } b:guide(heroId:1,positionId:POSITION_5,isPro:false,take:25) { heroId matchCount guides(take:20) { matchId createdDateTime neutralItemIds match { startDateTime gameVersionId gameMode leagueId averageRank durationSeconds } matchPlayer { position isVictory heroId } } } } }',
-'aggregates':'{heroStats { a: itemNeutral(heroId:62,positionIds:[POSITION_4],bracketBasicIds:[DIVINE_IMMORTAL]) {itemId equippedMatchCount equippedMatchWinCount} b:itemStartingPurchase(heroId:62,bracketBasicIds:[DIVINE_IMMORTAL],positionIds:[POSITION_4]){itemId matchCount} c:abilityMinLevel(heroId:62,bracketBasicIds:[DIVINE_IMMORTAL],positionIds:[POSITION_4]){__typename} d:itemBootPurchase(heroId:62,bracketBasicIds:[DIVINE_IMMORTAL],positionIds:[POSITION_4]) {itemId timeAverage matchCount} e:stats(heroIds:[62],bracketBasicIds:[DIVINE_IMMORTAL],positionIds:[POSITION_4],groupByTime:true){__typename} }}',
-}.items():
-    data=query(q)
-    if name=='meta' and 'data' in data:
-        payload=data['data']; payload['constants']['gameVersions']=sorted(payload['constants']['gameVersions'],key=lambda v:v['id'])[-8:]; rows=payload['heroStats']['winGameVersion']; payload['heroStats']['winGameVersion']={'n':len(rows),'versions':sorted(set(r['gameVersionId'] for r in rows)),'sample':rows[:2]}
-    print(name,json.dumps(data),flush=True)
+    request=urllib.request.Request('https://api.stratz.com/graphql',data=json.dumps({'query':q}).encode(),headers={'Authorization':'Bearer '+os.environ['STRATZ_API_TOKEN'],'User-Agent':'STRATZ_API','Content-Type':'application/json'})
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(request,timeout=55) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            content=error.read().decode()
+            duration=re.search(r'frees up in (\d+) minutes?',content)
+            if not duration or attempt==3:
+                raise
+            delay=(int(duration[1])+1)*60
+            print('Waiting for the STRATZ IP quota',delay,flush=True)
+            time.sleep(delay)
+
+schema=query('{ event:__type(name:"AbilityLearnEventsType"){fields{name description}} a:__type(name:"PlayerAbilityType"){fields{name description}} player:__type(name:"PlayerType"){fields{name args{name}}} root:__type(name:"DotaQuery"){fields{name args{name}}} }')
+for name, fields in schema['data'].items():
+    if fields:
+        print(name, [field for field in fields['fields'] if name in ('event','a') or 'match' in field['name'].lower()], flush=True)
+
+selection='id players { position heroId isVictory abilities { abilityId level time isTalent } }'
+data=query('{ '+ ' '.join(f'm{id}: match(id: {id}) {{ {selection} }}' for id in (9109982734,9109962400,9109972470))+' }')
+if data.get('errors'): print(data['errors'])
+for match in (data.get('data') or {}).values():
+    for player in match['players'] or []:
+        if player['position'] in ('POSITION_4','POSITION_5'):
+            print(match['id'],player['heroId'],player['position'],player['isVictory'],[(a['abilityId'],a['level'],a['time'],a['isTalent']) for a in player['abilities'] or []],flush=True)
