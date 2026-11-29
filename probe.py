@@ -1,9 +1,15 @@
-import json,os,urllib.request
+import json,os,urllib.request,urllib.error,time
 def query(q):
     headers={'Authorization':'Bearer '+os.environ['STRATZ_API_TOKEN'],'User-Agent':'STRATZ_API','Content-Type':'application/json'}
     req=urllib.request.Request('https://api.stratz.com/graphql',data=json.dumps({'query':q}).encode(),headers=headers)
-    with urllib.request.urlopen(req,timeout=45) as res:
-        return json.load(res)
+    for i in range(3):
+        try:
+            with urllib.request.urlopen(req,timeout=45) as res:
+                return json.load(res)
+        except urllib.error.HTTPError as e:
+            print('HTTP',e.code,e.read(200))
+            time.sleep(2+i)
+    return {}
 shape='name description type { kind name ofType { kind name ofType { kind name } } } args {name type {kind name ofType {kind name ofType {kind name}}}}'
 data=query('{__schema {queryType{name} types{name}}}')
 
