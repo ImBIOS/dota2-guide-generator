@@ -55,8 +55,8 @@ function budget(values: number[], minimum: number, unit = 100): string {
 }
 
 function observedWindow(rows: ItemChoice[]): string {
-  const times = rows.flatMap((row) => row.seconds === undefined ? [] : [row.seconds]);
-  if (!times.length) return "";
+  if (!rows.length) return "";
+  const times = rows.map((row) => row.seconds);
   const first = clock(Math.min(...times));
   const last = clock(Math.max(...times));
   return first === last ? ` (~${first})` : ` (~${first} to ${last})`;
@@ -71,7 +71,6 @@ function buildItems(
   config: GeneratorConfig,
   context: string,
   limit: number,
-  showTiming = true,
 ): ItemChoice[] {
   if (cohort.length < config.minMatches) return [];
   const counts = new Map<number, Occurrence>();
@@ -97,10 +96,8 @@ function buildItems(
     .slice(0, limit)
     .map(([id, data]) => {
       const item = items.get(id)!;
-      const seconds = showTiming ? median(data.times) : undefined;
-      const timingAdvice = seconds === undefined
-        ? `Consider this ${context}, where it was a frequent choice in this sample.`
-        : `Consider it ${context}. Players selected it around ${clock(seconds)} in this sample.`;
+      const seconds = median(data.times)!;
+      const timingAdvice = `Consider it ${context}. Players selected it around ${clock(seconds)} in this sample.`;
       return {
         key: item.key, name: item.name, cost: item.cost, baseline, seconds,
         picks: data.picks, wins: data.wins, eligible: cohort.length,
@@ -124,7 +121,7 @@ function buildGroups(sample: SupportMatch[], items: Map<number, Item>, cfg: Gene
     {
       label: `Starting items (before 0:00)${budget(starting, cfg.minMatches, 10)}`,
       items: buildItems(purchaseSample, (m) => m.purchases.filter((i) => i.seconds < 0 && shop(i.id)),
-        items, cfg, "before the horn", 8, false),
+        items, cfg, "before the horn", 8),
     },
     {
       label: "Support supplies",

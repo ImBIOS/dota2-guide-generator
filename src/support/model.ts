@@ -5,7 +5,7 @@ export type Choice = { key: string; name: string; picks: number; wins: number; e
 export type ItemChoice = Choice & {
   cost: number;
   baseline: number;
-  seconds?: number;
+  seconds: number;
   advice: string;
 };
 export type Group = { label: string; items: ItemChoice[] };

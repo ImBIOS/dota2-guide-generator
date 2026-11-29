@@ -48,6 +48,7 @@ test("leaves unsupported windows empty and counts each purchase once per eligibl
   expect(guide.groups.filter((group) => group.label.startsWith("Neutral items tier"))).toHaveLength(5);
   expect(guide.groups.at(-1)).toEqual({ label: "Neutral items tier 5 (unavailable on this patch)", items: [] });
   expect(guide.groups[0].label).toContain("~150 gold");
+  expect(guide.groups[0].items[0].seconds).toBe(-60);
   expect(guide.groups[1].label).toContain("(~-0:40)");
   expect(guide.skills.map((skill) => skill.level)).toEqual([1, 2, 3, 4, 5, 6, 7, 10]);
   expect(guide.talents[0]).toMatchObject({ picks: 6, eligible: 6, level: 10 });

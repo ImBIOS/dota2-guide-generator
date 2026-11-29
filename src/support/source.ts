@@ -34,7 +34,11 @@ const publicMatchPage = z.array(z.object({
   game_mode: natural,
 }));
 const replayPlayer = playerHeader.extend({
-  abilities: nullableList(z.object({ abilityId: natural, level: natural })),
+  playbackData: z.object({
+    abilityLearnEvents: nullableList(z.object({
+      abilityId: natural.nullish(), levelObtained: z.number().int(),
+    })),
+  }).nullish(),
   stats: z.object({
     networthPerMinute: numberList,
     itemPurchases: nullableList(z.object({ itemId: natural, time: z.number().int() })),
@@ -206,20 +210,25 @@ function chunks<T>(values: T[], size: number): T[][] {
 
 function playerEvidence(id: number, duration: number, player: z.infer<typeof replayPlayer>): SupportMatch | undefined {
   const stats = player.stats;
-  if (!stats?.itemPurchases?.length && !player.abilities?.length) return;
   const neutrals = (stats?.inventoryReport ?? []).flatMap((row, index) => {
     const neutral = row?.neutral0?.itemId;
     return neutral ? [{ id: neutral, seconds: index * 60 }] : [];
   });
-  const skills = new Map((player.abilities ?? [])
-    .filter((ability) => ability.level >= 1 && ability.level <= 30)
-    .map((ability) => [ability.level, { id: ability.abilityId, level: ability.level }]));
+  const abilitiesByLevel = new Map<number, number | null>();
+  for (const { abilityId, levelObtained } of player.playbackData?.abilityLearnEvents ?? []) {
+    if (!abilityId || levelObtained < 1 || levelObtained > 30) continue;
+    abilitiesByLevel.set(levelObtained, abilitiesByLevel.has(levelObtained) ? null : abilityId);
+  }
+  const skills = [...abilitiesByLevel]
+    .flatMap(([level, abilityId]) => abilityId === null ? [] : [{ id: abilityId, level }])
+    .sort((a, b) => a.level - b.level);
+  if (!stats?.itemPurchases?.length && !skills.length) return;
   return {
     id, duration, win: player.isVictory,
     purchaseLog: Boolean(stats?.itemPurchases?.length),
     purchases: (stats?.itemPurchases ?? []).map((row) => ({ id: row.itemId, seconds: row.time })),
     neutrals, netWorth: stats?.networthPerMinute ?? [],
-    skills: [...skills.values()].sort((a, b) => a.level - b.level),
+    skills,
   };
 }
 
@@ -236,7 +245,7 @@ export async function fetchEvidence(
   const samples = new Map<number, SupportMatch[]>(entries.map(({ rank }) => [rank, []]));
   const fields = `
     id startDateTime gameMode leagueId durationSeconds
-    players { heroId position isVictory abilities { abilityId level } stats {
+    players { heroId position isVictory playbackData { abilityLearnEvents { abilityId levelObtained } } stats {
       itemPurchases { itemId time } networthPerMinute inventoryReport { neutral0 { itemId } }
     } }
   `;

@@ -1,3 +1,4 @@
+import { clock } from "./derive.ts";
 import type { SupportGuide } from "./model.ts";
 
 type Entry = [key: string, value: string | Entry[]];
@@ -58,17 +59,13 @@ function impact(item: Item): string {
   return `${points.format(delta)} pp`;
 }
 
-function timing(seconds: number): string {
-  const elapsed = Math.round(Math.abs(seconds));
-  return `${seconds < 0 ? "-" : ""}${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
-}
-
 function cohort(guide: SupportGuide): string[] {
   return [
     `Patch ${guide.patch}. STRATZ Divine and Immortal ranked All Pick totals for position ${guide.position}. ${number.format(guide.matches)} matches, ${number.format(guide.wins)} wins (${rate(guide.wins, guide.matches)}).`,
     `Meta rank #${number.format(guide.rank)} across hero and position pairs. Ranked by pick rate within each position, then by win rate.`,
     `Replay coverage. ${number.format(guide.sampleMatches)} current-patch ranked All Pick replays from public matches with a Divine-or-higher average rank for ${guide.hero.name} at position ${guide.position}.`,
     "OpenDota supplies the match pool, STRATZ supplies the replay evidence, and Valve supplies game data. Impact is the item's win rate minus the baseline win rate among eligible replays, in percentage points.",
+    "Gold in the six phase headings is typical net worth. The starting-item budget is typical pre-horn spend.",
     `Generated ${guide.generatedAt}.`,
   ];
 }
@@ -112,7 +109,7 @@ export function renderNative(guide: SupportGuide): string {
       entries.push(["item", key]);
       const tip = itemTips.get(key) ?? { advice: new Set<string>(), evidence: [] };
       if (item.advice.trim()) tip.advice.add(bbCode(item.advice.trim()));
-      const median = item.seconds === undefined ? "" : ` | Median ${timing(item.seconds)}`;
+      const median = ` | Median ${clock(item.seconds)}`;
       const cost = item.cost > 0 ? ` | ${number.format(item.cost)} gold` : "";
       tip.evidence.push(`${bbCode(label)}${median}${cost} | ${stats(item)} | Impact ${impact(item)}`);
       itemTips.set(key, tip);
@@ -181,7 +178,7 @@ export function renderMarkdown(guide: SupportGuide): string {
   sections.push("## Item build");
   for (const { label, items } of guide.groups) {
     const rows = items.map((item) => {
-      const median = item.seconds === undefined ? "n/a" : timing(item.seconds);
+      const median = clock(item.seconds);
       return `| ${[md(item.name), number.format(item.cost), md(item.advice), median, ...statColumns(item), rate(item.baseline, 1), impact(item)].join(" | ")} |`;
     });
     sections.push([
