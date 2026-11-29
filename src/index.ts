@@ -29,6 +29,7 @@ const manifest = {
   generatedAt,
   cohortStarts: new Date(live.cohortStarts * 1_000).toISOString(),
   order: "Current-patch ranked All Pick Divine and Immortal pick share within position, then win rate.",
+  fullRoster: limit === undefined,
   requested: targets.length,
   guides: [] as {
     hero: string; heroId: number; position: number; rank: number; matches: number; replaySample: number;
@@ -79,6 +80,9 @@ for (let offset = 0; offset < targets.length; offset += 4) {
     manifest.guides.push({ ...record, build, guide: written });
     console.log(`#${entry.rank} ${entry.hero.name} pos ${entry.position}: ${sample.length} replays.`);
   }
+}
+if ((await fetchLivePatch()).name !== live.name) {
+  throw new Error(`Valve changed the patch while generating ${live.name}. Generate a new bundle on the current patch.`);
 }
 await Bun.write(resolve(output, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 console.log(`Generated ${manifest.guides.length} of ${manifest.requested} guides. ${manifest.missing.length} lacked evidence.`);

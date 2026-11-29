@@ -1,6 +1,6 @@
 # Install the guides
 
-1. Close Dota 2. Run the installer from this repository on the machine where you use Steam.
+1. Close Dota 2 and exit Steam. Run the installer from this repository on the machine where you use Steam.
 
    ```sh
    python3 publisher/install.py --dry-run
@@ -10,7 +10,7 @@
 2. If Steam or the account is ambiguous, rerun with `--steam-root` and `--account`. Use `--zip` to install a previously downloaded release instead.
 3. Relaunch Steam and Dota 2. Open **Heroes → Guides**, select a hero, and look for the position 4 and 5 guide titles listed in the release manifest. You can also check the hero's guide browser from the in-game shop in a demo or lobby.
 
-The installer places `.build` files in `Steam/userdata/<account>/570/remote/guides`. It preserves files with a Workshop ID. Existing files that match the bundle are left as-is.
+The installer places `.build` files in `Steam/userdata/<account>/570/remote/guides`. The installer preserves edited, unmanaged, and published guides. A full release archives unchanged guides from previous installs when their hero-role pair is absent. Archives are under `570/dota2-guide-generator/archive`.
 
 ## Publish to the Steam Workshop
 

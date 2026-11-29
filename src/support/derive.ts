@@ -208,9 +208,14 @@ function buildSkills(sample: SupportMatch[], abilities: Map<number, Ability>, co
     if (ability.talentLevel === undefined) return [];
     const level = ability.talentLevel;
     const otherIds = [...abilities.values()].filter((a) => a.talentLevel === level).map((a) => a.id);
-    const candidates = players.filter((m) => m.points.some((p) => otherIds.includes(p.id)));
-    const row = choice(ability, candidates, (p) => p.level >= level);
-    return row.picks >= config.minChoiceMatches ? [{ ...row, level }] : [];
+    const choices = players.flatMap((player) => {
+      const first = player.points.find((point) => point.level >= level && otherIds.includes(point.id));
+      return first ? [{ id: first.id, win: player.win }] : [];
+    });
+    const picks = choices.filter((pick) => pick.id === ability.id);
+    if (picks.length < config.minChoiceMatches || choices.length < config.minMatches) return [];
+    return [{ key: ability.key, name: ability.name, level, picks: picks.length,
+      wins: picks.filter((pick) => pick.win).length, eligible: choices.length }];
   });
   return { skills, talents };
 }

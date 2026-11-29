@@ -8,6 +8,7 @@ const entry: MetaEntry = {
   position: 5, rank: 9, matches: 1_000, wins: 510,
 };
 const patch = "7.42a";
+const tiers = new Map([[1, "0:00"], [2, "15:00"], [3, "30:00"], [4, "50:00"]]);
 const generatedAt = "2026-11-29T00:00:00.000Z";
 const config = { minMatches: 5, minChoiceMatches: 3, minPickRate: 0.05, samplesPerGuide: 40, evidencePageDepth: 100 };
 const items = new Map<number, Item>([
@@ -35,15 +36,15 @@ const sample: SupportMatch[] = Array.from({ length: 6 }, (_, i) => ({
 }));
 
 test("leaves unsupported windows empty and counts each purchase once per eligible replay", () => {
-  expect(deriveGuide(entry, patch, generatedAt, sample.slice(0, 4), items, abilities, config, new Map([[1, "0:00"], [2, "15:00"], [3, "30:00"], [4, "50:00"]]))).toBeUndefined();
-  const guide = deriveGuide(entry, patch, generatedAt, sample, items, abilities, config, new Map([[1, "0:00"], [2, "15:00"], [3, "30:00"], [4, "50:00"]]))!;
+  expect(deriveGuide(entry, patch, generatedAt, sample.slice(0, 4), items, abilities, config, tiers)).toBeUndefined();
+  const guide = deriveGuide(entry, patch, generatedAt, sample, items, abilities, config, tiers)!;
   const early = guide.groups.find((group) => group.label.startsWith("Early"))!;
   const mid = guide.groups.find((group) => group.label.startsWith("Mid"))!;
   expect(early.label).toBe("Early (7:00 to 17:00) [~3,200 gold]");
   expect(early.items[0]).toMatchObject({ picks: 6, wins: 3, eligible: 6, seconds: 500 });
   expect(mid.items[0]).toMatchObject({ picks: 3, wins: 3, eligible: 5, seconds: 1200 });
   expect(guide.groups.filter((group) => group.label.startsWith("Neutral items tier"))).toHaveLength(5);
-  expect(guide.groups.at(-1)?.items).toEqual([]);
+  expect(guide.groups.at(-1)).toEqual({ label: "Neutral items tier 5 (unavailable on this patch)", items: [] });
   expect(guide.groups[0].label).toContain("~100 gold");
   expect(guide.skills.map((skill) => skill.level)).toEqual([1, 2, 3, 4, 5, 6, 7, 10]);
   expect(guide.talents[0]).toMatchObject({ picks: 6, eligible: 6, level: 10 });

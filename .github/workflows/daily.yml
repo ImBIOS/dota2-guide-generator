@@ -39,7 +39,7 @@ jobs:
       - name: Validate the native bundle
         run: |
           cd dist
-          zip -q -r ../dota2-support-guides.zip manifest.json builds guides
+          python3 -m zipfile -c ../dota2-support-guides.zip manifest.json builds guides
           cd ..
           temporary_steam="$(mktemp -d)"
           mkdir -p "$temporary_steam/userdata/1/570"

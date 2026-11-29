@@ -1,6 +1,7 @@
 """Install the native guides from the latest support-guide GitHub Release."""
 
 import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -8,12 +9,13 @@ import re
 import sys
 import tempfile
 from urllib.request import Request, urlopen
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 RELEASE = "https://github.com/ImBIOS/dota2-guide-generator/releases/latest/download/dota2-support-guides.zip"
-BUILD = re.compile(r"builds/[a-z0-9_]+_[0-9]+\.build")
+BUILD = re.compile(r"builds/([a-z0-9_]+)_([0-9]+)\.build")
 ZERO = "0x0000000000000000"
 MAX_BYTES = 30 * 1024 * 1024
+TOKEN = re.compile(rb'\s*("(?:[^"\\]|\\["\\])*"|[{}])')
 
 
 def steam_root(explicit):
@@ -55,11 +57,43 @@ def account_directory(root, account):
     return accounts[0]
 
 
-def workshop_id(content):
-    match = re.search(rb'^\s*"AssociatedWorkshopItemID"\s+"(0x[0-9A-Fa-f]{16})"', content, re.M)
-    if not match:
-        raise ValueError("Missing or malformed Workshop metadata.")
-    return match[1].decode().upper()
+def native_fields(content):
+    tokens = []
+    offset = 0
+    while offset < len(content):
+        match = TOKEN.match(content, offset)
+        if not match:
+            if content[offset:].strip():
+                raise ValueError("Invalid KeyValues token.")
+            break
+        tokens.append(match[1])
+        offset = match.end()
+    stream = iter(tokens)
+
+    def string(token):
+        if token is None or not token.startswith(b'"'):
+            raise ValueError("Expected a quoted KeyValues string.")
+        return re.sub(rb'\\(["\\])', rb'\1', token[1:-1]).decode()
+
+    def block(depth=0):
+        if depth > 15:
+            raise ValueError("KeyValues nesting is too deep.")
+        entries = []
+        for key in stream:
+            if key == b"}":
+                return entries
+            key = string(key)
+            value = next(stream, None)
+            entries.append((key, block(depth + 1) if value == b"{" else string(value)))
+        raise ValueError("Unclosed KeyValues block.")
+
+    if next(stream, None) != b'"guidedata"' or next(stream, None) != b"{":
+        raise ValueError("Expected a native Dota guide root.")
+    entries = block()
+    fields = dict(entries)
+    if len(fields) != len(entries) or next(stream, None) is not None:
+        raise ValueError("Duplicate or trailing KeyValues root fields.")
+    return fields
 
 
 def release_builds(zip_path):
@@ -72,46 +106,94 @@ def release_builds(zip_path):
         manifest = json.loads(archive.read("manifest.json"))
         if manifest.get("schemaVersion") != 1 or not manifest.get("guides"):
             raise ValueError("Expected a nonempty guide manifest with schemaVersion 1.")
+        patch = manifest.get("patch")
+        if not isinstance(patch, str) or not re.fullmatch(r"\d+\.\d+[a-z]?", patch):
+            raise ValueError("Missing or malformed patch in guide manifest.")
+        missing = manifest.get("missing")
+        if not isinstance(missing, list) or manifest.get("requested") != len(manifest["guides"]) + len(missing):
+            raise ValueError("Manifest coverage totals disagree.")
         pending = {}
+        roles = set()
         for entry in manifest["guides"]:
             name = entry["build"]
-            if not isinstance(name, str) or not BUILD.fullmatch(name) or name in pending:
-                raise ValueError(f"Invalid guide path in manifest: {name!r}")
+            path = BUILD.fullmatch(name) if isinstance(name, str) else None
+            role = (entry["heroId"], entry["position"])
+            if not path or name in pending or role in roles or role[1] not in (4, 5):
+                raise ValueError(f"Invalid or duplicate guide in manifest: {name!r}")
             data = archive.read(name)
-            if not data.startswith(b'"guidedata"') or workshop_id(data) != ZERO.upper():
-                raise ValueError(f"Expected an unpublished native Dota guide: {name}")
+            fields = native_fields(data)
+            if (any(fields.get(key) != ZERO for key in ("AssociatedWorkshopItemID", "OriginalCreatorID", "TimePublished"))
+                or fields.get("Hero") != path[1]
+                or fields.get("GameplayVersion") != patch
+                or not isinstance(fields.get("ItemBuild"), list)
+                or not isinstance(fields.get("Title"), str)
+                or f"| Pos {role[1]} " not in fields["Title"]):
+                raise ValueError(f"Expected an unpublished native Dota guide for this release: {name}")
+            roles.add(role)
             pending[name] = data
-        return pending
+        return patch, pending, manifest.get("fullRoster") is True
 
 
-def install(zip_path, destination, dry_run):
-    builds = release_builds(zip_path)
-    written = 0
+def atomic_write(target, data):
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as temp:
+        temporary_path = Path(temp.name)
+        try:
+            temp.write(data)
+            temp.close()
+            os.replace(temporary_path, target)
+        finally:
+            temporary_path.unlink(missing_ok=True)
+
+
+def install(zip_path, account, dry_run):
+    patch, builds, full_roster = release_builds(zip_path)
+    destination = account / "570/remote/guides"
+    state_dir = account / "570/dota2-guide-generator"
+    state = state_dir / "installed.json"
+    managed = json.loads(state.read_text(encoding="utf-8")) if state.is_file() else {}
+    if not isinstance(managed, dict):
+        raise ValueError(f"Invalid installer state: {state}")
+    incoming = {Path(name).name: data for name, data in builds.items()}
+    pending = []
+    archive = []
     preserved = []
-    for relative, data in builds.items():
-        target = destination / Path(relative).name
+    names = incoming.keys() | managed.keys() if full_roster else incoming.keys()
+    for name in sorted(names):
+        if not BUILD.fullmatch("builds/" + name):
+            raise ValueError(f"Invalid installed guide path: {name}")
+        target = destination / name
         if target.is_symlink():
             raise ValueError(f"Guide path is a symbolic link: {target}")
-        if target.exists():
-            current = target.read_bytes()
-            if current == data:
-                continue
-            if workshop_id(current) != ZERO.upper():
-                preserved.append(target.name)
-                continue
-        written += 1
-        if dry_run:
+        data = incoming.get(name)
+        current = target.read_bytes() if target.exists() else None
+        previous = managed.get(name)
+        digest = sha256(current).hexdigest() if current is not None else None
+        if current is not None and current != data and digest != previous:
+            preserved.append(name)
             continue
-        destination.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=destination, delete=False) as temp:
-            temporary_path = Path(temp.name)
-            try:
-                temp.write(data)
-                temp.close()
-                os.replace(temporary_path, target)
-            finally:
-                temporary_path.unlink(missing_ok=True)
-    return written, preserved
+        if data is None:
+            if current is not None:
+                archived = state_dir / "archive" / f"{target.stem}.{digest}.build"
+                archive.append((target, archived))
+            managed.pop(name, None)
+            continue
+        if current != data:
+            pending.append((target, data))
+        managed[name] = sha256(data).hexdigest()
+
+    if not dry_run:
+        if pending:
+            destination.mkdir(parents=True, exist_ok=True)
+            for target, data in pending:
+                atomic_write(target, data)
+        if archive:
+            (state_dir / "archive").mkdir(parents=True, exist_ok=True)
+            for target, archived in archive:
+                os.replace(target, archived)
+        state_dir.mkdir(parents=True, exist_ok=True)
+        atomic_write(state, (json.dumps(managed, indent=2) + "\n").encode())
+
+    return patch, len(pending), len(archive), preserved, destination
 
 
 def main():
@@ -121,7 +203,7 @@ def main():
     parser.add_argument("--account", help="Numeric account directory under userdata.")
     parser.add_argument("--dry-run", action="store_true", help="Check the release and show what would change.")
     args = parser.parse_args()
-    destination = account_directory(steam_root(args.steam_root), args.account) / "570/remote/guides"
+    account = account_directory(steam_root(args.steam_root), args.account)
     with tempfile.TemporaryDirectory() as directory:
         zip_path = args.zip
         if zip_path is None:
@@ -132,14 +214,16 @@ def main():
             if len(data) > MAX_BYTES:
                 raise ValueError("Release download exceeds the size limit.")
             zip_path.write_bytes(data)
-        written, preserved = install(zip_path, destination, args.dry_run)
-    print(f"{'Would install' if args.dry_run else 'Installed'} {written} guides in {destination}")
+        patch, written, archived, preserved, destination = install(zip_path, account, args.dry_run)
+    print(f"{'Would install' if args.dry_run else 'Installed'} {written} patch {patch} guides in {destination}")
+    if archived:
+        print(f"{'Would archive' if args.dry_run else 'Archived'} {archived} unchanged guides absent from the release.")
     for name in preserved:
-        print(f"Preserved published guide {name}")
+        print(f"Preserved edited, published, or unmanaged guide {name}")
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, BadZipFile) as error:
         sys.exit(str(error))
