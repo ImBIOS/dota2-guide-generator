@@ -16,6 +16,7 @@ const items = new Map<number, Item>([
   [2, { id: 2, key: "item_branches", name: "Iron Branch", cost: 50, tier: -1 }],
   [3, { id: 3, key: "item_clockwork_not_a_real_recommendation", name: "Unobserved", cost: 0, tier: 1 }],
   [4, { id: 4, key: "item_safety_bubble", name: "Safety Bubble", cost: 0, tier: 1 }],
+  [5, { id: 5, key: "item_ward_sentry", name: "Sentry Ward", cost: 50, tier: -1 }],
 ]);
 const abilities = new Map<number, Ability>([
   [1, { id: 1, key: "bounty_hunter_wind_walk", name: "Shadow Walk", description: "Approach in invisibility." }],
@@ -27,6 +28,7 @@ const sample: SupportMatch[] = Array.from({ length: 6 }, (_, i) => ({
   purchaseLog: true,
   purchases: [
     { id: 2, seconds: -60 }, { id: 2, seconds: -55 },
+    { id: 5, seconds: -40 },
     { id: 1, seconds: 500 }, { id: 1, seconds: 510 },
     ...(i < 3 ? [{ id: 1, seconds: 1_200 }] : []),
   ],
@@ -45,7 +47,8 @@ test("leaves unsupported windows empty and counts each purchase once per eligibl
   expect(mid.items[0]).toMatchObject({ picks: 3, wins: 3, eligible: 5, seconds: 1200 });
   expect(guide.groups.filter((group) => group.label.startsWith("Neutral items tier"))).toHaveLength(5);
   expect(guide.groups.at(-1)).toEqual({ label: "Neutral items tier 5 (unavailable on this patch)", items: [] });
-  expect(guide.groups[0].label).toContain("~100 gold");
+  expect(guide.groups[0].label).toContain("~150 gold");
+  expect(guide.groups[1].label).toContain("(~-0:40)");
   expect(guide.skills.map((skill) => skill.level)).toEqual([1, 2, 3, 4, 5, 6, 7, 10]);
   expect(guide.talents[0]).toMatchObject({ picks: 6, eligible: 6, level: 10 });
 

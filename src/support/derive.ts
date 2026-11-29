@@ -39,8 +39,8 @@ const guidance: Record<string, string> = {
 };
 
 export function clock(seconds: number): string {
-  const time = Math.round(seconds);
-  return `${Math.floor(time / 60)}:${String(time % 60).padStart(2, "0")}`;
+  const time = Math.round(Math.abs(seconds));
+  return `${seconds < 0 ? "-" : ""}${Math.floor(time / 60)}:${String(time % 60).padStart(2, "0")}`;
 }
 
 function median(values: number[]): number | undefined {
