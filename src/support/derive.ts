@@ -174,12 +174,12 @@ function buildSkills(sample: SupportMatch[], abilities: Map<number, Ability>, co
   const players = sample.map((match) => ({
     ...match, points: match.skills.filter((point) => abilities.has(point.id)),
   })).filter((match) => match.points.length > 0);
-  const firstSeven = (points: typeof players[number]["points"]) => JSON.stringify(points.filter((point) => point.level <= 7));
+  const firstSeven = (points: typeof players[number]["points"]) => JSON.stringify(points.filter((point) => point.order <= 7));
   const openings = new Map<string, number>();
   for (const player of players) {
     const key = firstSeven(player.points);
-    const early = player.points.filter((point) => point.level <= 7);
-    if (early.length !== 7 || new Set(early.map((point) => point.level)).size !== 7) continue;
+    const early = player.points.filter((point) => point.order <= 7);
+    if (early.length !== 7) continue;
     openings.set(key, (openings.get(key) ?? 0) + 1);
   }
   const opening = [...openings].sort(([keyA, a], [keyB, b]) => b - a || keyA.localeCompare(keyB))[0];
@@ -196,17 +196,17 @@ function buildSkills(sample: SupportMatch[], abilities: Map<number, Ability>, co
   const skills: SupportGuide["skills"] = [];
   for (const point of path.points) {
     const ability = abilities.get(point.id)!;
-    const candidates = players.filter((m) => m.points.some((p) => p.level >= point.level));
-    const row = choice(ability, candidates, (p) => p.level === point.level);
+    const candidates = players.filter((m) => m.skills.length >= point.order);
+    const row = choice(ability, candidates, (p) => p.order === point.order);
     if (row.picks < config.minChoiceMatches) break;
-    skills.push({ ...row, level: point.level, description: ability.description });
+    skills.push({ ...row, order: point.order, description: ability.description });
   }
   const talents = [...abilities.values()].flatMap((ability) => {
     if (ability.talentLevel === undefined) return [];
     const level = ability.talentLevel;
     const otherIds = [...abilities.values()].filter((a) => a.talentLevel === level).map((a) => a.id);
     const choices = players.flatMap((player) => {
-      const first = player.points.find((point) => point.level >= level && otherIds.includes(point.id));
+      const first = player.points.find((point) => otherIds.includes(point.id));
       return first ? [{ id: first.id, win: player.win }] : [];
     });
     const picks = choices.filter((pick) => pick.id === ability.id);
@@ -234,7 +234,7 @@ export function deriveGuide(
 
   const overview: string[] = [];
   if (skills.length >= 3) {
-    overview.push(`Opening skills. Take ${skills.slice(0, 3).map((skill) => `${skill.name} at level ${skill.level}`).join(", ")}. This was part of the most common observed seven-level opening.`);
+    overview.push(`Opening skill points. Take ${skills.slice(0, 3).map((skill) => skill.name).join(", ")} in order. This was part of the most common observed seven-point opening.`);
   }
   for (const group of groups.filter((g) => !g.label.startsWith("Neutral"))) {
     const item = group.items[0];

@@ -34,11 +34,7 @@ const publicMatchPage = z.array(z.object({
   game_mode: natural,
 }));
 const replayPlayer = playerHeader.extend({
-  playbackData: z.object({
-    abilityLearnEvents: nullableList(z.object({
-      abilityId: natural.nullish(), levelObtained: z.number().int(),
-    })),
-  }).nullish(),
+  abilities: nullableList(z.object({ abilityId: natural, time: z.number().int() })),
   stats: z.object({
     networthPerMinute: numberList,
     itemPurchases: nullableList(z.object({ itemId: natural, time: z.number().int() })),
@@ -214,14 +210,9 @@ function playerEvidence(id: number, duration: number, player: z.infer<typeof rep
     const neutral = row?.neutral0?.itemId;
     return neutral ? [{ id: neutral, seconds: index * 60 }] : [];
   });
-  const abilitiesByLevel = new Map<number, number | null>();
-  for (const { abilityId, levelObtained } of player.playbackData?.abilityLearnEvents ?? []) {
-    if (!abilityId || levelObtained < 1 || levelObtained > 30) continue;
-    abilitiesByLevel.set(levelObtained, abilitiesByLevel.has(levelObtained) ? null : abilityId);
-  }
-  const skills = [...abilitiesByLevel]
-    .flatMap(([level, abilityId]) => abilityId === null ? [] : [{ id: abilityId, level }])
-    .sort((a, b) => a.level - b.level);
+  const skills = [...(player.abilities ?? [])]
+    .sort((a, b) => a.time - b.time)
+    .map(({ abilityId }, index) => ({ id: abilityId, order: index + 1 }));
   if (!stats?.itemPurchases?.length && !skills.length) return;
   return {
     id, duration, win: player.isVictory,
@@ -245,7 +236,7 @@ export async function fetchEvidence(
   const samples = new Map<number, SupportMatch[]>(entries.map(({ rank }) => [rank, []]));
   const fields = `
     id startDateTime gameMode leagueId durationSeconds
-    players { heroId position isVictory playbackData { abilityLearnEvents { abilityId levelObtained } } stats {
+    players { heroId position isVictory abilities { abilityId time } stats {
       itemPurchases { itemId time } networthPerMinute inventoryReport { neutral0 { itemId } }
     } }
   `;

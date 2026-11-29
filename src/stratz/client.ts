@@ -32,7 +32,7 @@ export async function stratzQuery<T>(query: string, schema: z.ZodType<T>): Promi
     if (response.ok) {
       const result = envelope.parse(JSON.parse(body));
       if (result.errors?.length) {
-        throw new Error(`STRATZ GraphQL: ${result.errors.map((e) => e.message).join("; ")}`);
+        throw new Error(`STRATZ GraphQL: ${[...new Set(result.errors.map((error) => error.message))].join("; ")}`);
       }
       if (!/rate limit/i.test(result.message ?? "")) return schema.parse(result.data);
     }

@@ -119,14 +119,12 @@ export function renderNative(guide: SupportGuide): string {
   const itemTooltips: Entry[] = [...itemTips].map(([key, { advice, evidence }]) =>
     [key, [...advice, ...evidence].join("\n")]);
 
-  const abilityOrder: Entry[] = [];
   const abilityTips = new Map<string, { description: string; evidence: string[] }>();
-  const skills = guide.skills.filter(hasEvidence).sort((a, b) => a.level - b.level);
+  const skills = guide.skills.filter(hasEvidence).sort((a, b) => a.order - b.order);
   for (const skill of skills) {
-    const { key, level, description } = skill;
-    abilityOrder.push([String(level), key]);
+    const { key, order, description } = skill;
     const tip = abilityTips.get(key) ?? { description: bbCode(description), evidence: [] };
-    tip.evidence.push(`Level ${level} | ${stats(skill)}`);
+    tip.evidence.push(`Skill point ${order} | ${stats(skill)}`);
     abilityTips.set(key, tip);
   }
   for (const talent of guide.talents.filter(hasEvidence)) {
@@ -154,7 +152,7 @@ export function renderNative(guide: SupportGuide): string {
     ["ItemBuild", [["Items", categories], ["ItemTooltips", itemTooltips]]],
   ];
   if (abilityTooltips.length) {
-    entries.push(["AbilityBuild", [["AbilityOrder", abilityOrder], ["AbilityTooltips", abilityTooltips]]]);
+    entries.push(["AbilityBuild", [["AbilityOrder", []], ["AbilityTooltips", abilityTooltips]]]);
   }
   return keyValues([["guidedata", entries]]) + "\n";
 }
@@ -192,14 +190,14 @@ export function renderMarkdown(guide: SupportGuide): string {
     ].join("\n"));
   }
 
-  const skills = guide.skills.filter(hasEvidence).sort((a, b) => a.level - b.level);
+  const skills = guide.skills.filter(hasEvidence).sort((a, b) => a.order - b.order);
   if (skills.length) {
     sections.push([
       "## Skill order",
       "",
-      "| Level | Ability | Pick | Win | Description |",
+      "| Skill point | Ability | Pick | Win | Description |",
       "| ---: | --- | ---: | ---: | --- |",
-      ...skills.map((skill) => `| ${[skill.level, md(skill.name), ...statColumns(skill), md(skill.description)].join(" | ")} |`),
+      ...skills.map((skill) => `| ${[skill.order, md(skill.name), ...statColumns(skill), md(skill.description)].join(" | ")} |`),
     ].join("\n"));
   }
 

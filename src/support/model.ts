@@ -9,7 +9,7 @@ export type ItemChoice = Choice & {
   advice: string;
 };
 export type Group = { label: string; items: ItemChoice[] };
-export type Skill = Choice & { level: number; description: string };
+export type Skill = Choice & { order: number; description: string };
 export type Talent = Choice & { level: number };
 export type SupportGuide = MetaEntry & {
   patch: string;
@@ -31,7 +31,7 @@ export type Item = {
 };
 export type Ability = { id: number; key: string; name: string; description: string; talentLevel?: number };
 export type TimedItem = { id: number; seconds: number };
-export type SkillPoint = { id: number; level: number };
+export type SkillPoint = { id: number; order: number };
 export type SupportMatch = {
   id: number;
   win: boolean;

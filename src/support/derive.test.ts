@@ -34,7 +34,7 @@ const sample: SupportMatch[] = Array.from({ length: 6 }, (_, i) => ({
   ],
   neutrals: i < 5 ? [{ id: 4, seconds: 600 }, { id: 4, seconds: 660 }] : [],
   netWorth: Array.from({ length: i === 5 ? 16 : 34 }, (_, minute) => 600 + minute * 150),
-  skills: [...[1, 2, 2, 1, 2, 1, 1].map((id, index) => ({ id, level: index + 1 })), { id: 3, level: 10 }],
+  skills: [1, 2, 2, 1, 2, 1, 1, 3].map((id, index) => ({ id, order: index + 1 })),
 }));
 
 test("leaves unsupported windows empty and counts each purchase once per eligible replay", () => {
@@ -50,7 +50,7 @@ test("leaves unsupported windows empty and counts each purchase once per eligibl
   expect(guide.groups[0].label).toContain("~150 gold");
   expect(guide.groups[0].items[0].seconds).toBe(-60);
   expect(guide.groups[1].label).toContain("(~-0:40)");
-  expect(guide.skills.map((skill) => skill.level)).toEqual([1, 2, 3, 4, 5, 6, 7, 10]);
+  expect(guide.skills.map((skill) => skill.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   expect(guide.talents[0]).toMatchObject({ picks: 6, eligible: 6, level: 10 });
 
   const native = renderNative(guide);
@@ -59,6 +59,7 @@ test("leaves unsupported windows empty and counts each purchase once per eligibl
   expect(native).toContain('"GameplayVersion"\t\t"7.42a"');
   expect(native).toContain('"AssociatedWorkshopItemID"\t\t"0x0000000000000000"');
   expect(native).toContain("Buy when repositioning an ally");
+  expect(native).toContain("Skill point 2 | Pick");
   expect(native).toContain("Mid (17:00 to 27:00)");
   expect(native).toContain("Impact +40 pp");
   expect(markdown).toContain("## Replay examples");
