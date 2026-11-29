@@ -1,0 +1,14 @@
+name: support-source-validation
+on:
+  push:
+    branches: [support-source-validation]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 source-validation.py
+        env:
+          STRATZ_API_TOKEN: ${{ secrets.STRATZ_API_TOKEN }}
