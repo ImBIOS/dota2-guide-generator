@@ -109,12 +109,13 @@ function buildItems(
     });
 }
 
-function buildGroups(sample: SupportMatch[], items: Map<number, Item>, cfg: GeneratorConfig): Group[] {
+function buildGroups(sample: SupportMatch[], items: Map<number, Item>, cfg: GeneratorConfig, neutralTiers: ReadonlyMap<number, string | undefined>): Group[] {
   const shop = (id: number) => {
     const item = items.get(id);
     return item && item.tier < 1 && !item.key.startsWith("item_recipe") && (item.cost > 0 || supplies.has(item.key));
   };
-  const starting = sample.flatMap((m) => {
+  const purchaseSample = sample.filter((m) => m.purchaseLog);
+  const starting = purchaseSample.flatMap((m) => {
     const bought = m.purchases.filter((i) => i.seconds < 0 && shop(i.id));
     return bought.length ? [bought.reduce((total, i) => total + items.get(i.id)!.cost, 0)] : [];
   });
@@ -122,17 +123,17 @@ function buildGroups(sample: SupportMatch[], items: Map<number, Item>, cfg: Gene
   const groups: Group[] = [
     {
       label: `Starting items (before 0:00)${budget(starting, cfg.minMatches, 10)}`,
-      items: buildItems(sample, (m) => m.purchases.filter((i) => i.seconds < 0 && shop(i.id)),
+      items: buildItems(purchaseSample, (m) => m.purchases.filter((i) => i.seconds < 0 && shop(i.id)),
         items, cfg, "before the horn", 8, false),
     },
     {
       label: "Support supplies",
-      items: buildItems(sample, (m) => m.purchases.filter((i) => supplies.has(items.get(i.id)?.key ?? "")),
+      items: buildItems(purchaseSample, (m) => m.purchases.filter((i) => supplies.has(items.get(i.id)?.key ?? "")),
         items, cfg, "for your next rotation", 8),
     },
     {
       label: "Boot timing",
-      items: buildItems(sample, (m) => m.purchases.filter((i) => boots.has(items.get(i.id)?.key ?? "")),
+      items: buildItems(purchaseSample, (m) => m.purchases.filter((i) => boots.has(items.get(i.id)?.key ?? "")),
         items, cfg, "for your lane or first rotations", 6),
     },
   ];
@@ -152,7 +153,7 @@ function buildGroups(sample: SupportMatch[], items: Map<number, Item>, cfg: Gene
     const range = phase.end === Infinity ? `${phase.start}:00+` : `${phase.start}:00 to ${phase.end}:00`;
     groups.push({
       label: `${phase.label} (${range})${budget(gold, cfg.minMatches)}`,
-      items: buildItems(eligible, (m) => m.purchases.filter((i) => {
+      items: buildItems(eligible.filter((m) => m.purchaseLog), (m) => m.purchases.filter((i) => {
         const item = items.get(i.id);
         return item && shop(i.id) && !boots.has(item.key) && !supplies.has(item.key) &&
           i.seconds >= phase.start * 60 && i.seconds < phase.end * 60;
@@ -164,7 +165,10 @@ function buildGroups(sample: SupportMatch[], items: Map<number, Item>, cfg: Gene
     const tracked = sample.filter((m) => m.neutrals.some((i) => items.get(i.id)?.tier === tier));
     const choices = buildItems(tracked, (m) => m.neutrals.filter((i) => items.get(i.id)?.tier === tier),
       items, cfg, `when choosing a tier ${tier} neutral`, 5);
-    groups.push({ label: `Neutral items tier ${tier}${observedWindow(choices)}`, items: choices });
+    const unlock = neutralTiers.get(tier);
+    const availability = !neutralTiers.has(tier) ? " (unavailable on this patch)" :
+      unlock === undefined ? observedWindow(choices) : ` (${unlock}+)`;
+    groups.push({ label: `Neutral items tier ${tier}${availability}`, items: choices });
   }
   return groups;
 }
@@ -219,9 +223,10 @@ export function deriveGuide(
   items: Map<number, Item>,
   abilities: Map<number, Ability>,
   config: GeneratorConfig,
+  neutralTiers: ReadonlyMap<number, string | undefined>,
 ): SupportGuide | undefined {
   if (sample.length < config.minMatches) return;
-  const groups = buildGroups(sample, items, config);
+  const groups = buildGroups(sample, items, config, neutralTiers);
   const { skills, talents } = buildSkills(sample, abilities, config);
   if (!groups.some((group) => group.items.length) && !skills.length) return;
 

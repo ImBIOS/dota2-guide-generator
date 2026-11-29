@@ -10,39 +10,32 @@ const nullableList = <T>(schema: z.ZodType<T>) => z.array(schema).nullish();
 const numberList = nullableList(natural.nullable());
 const metaRow = z.object({
   heroId: positive,
-  gameVersionId: positive,
+  day: z.union([natural, z.string()]),
   matchCount: natural,
   winCount: natural,
 }).refine((row) => row.winCount <= row.matchCount);
-const metadataSchema = z.object({
-  constants: z.object({
-    gameVersions: z.array(z.object({ id: positive, name: z.string(), asOfDateTime: positive })).min(1),
-  }),
-  heroStats: z.object({ p4: z.array(metaRow), p5: z.array(metaRow) }),
-});
+const metadataSchema = z.object({ heroStats: z.object({ p4: z.array(metaRow), p5: z.array(metaRow) }) });
 const replayHeader = z.object({
-  gameVersionId: positive,
+  startDateTime: positive.nullish(),
   gameMode: z.union([z.string(), natural]).nullish(),
   leagueId: natural.nullish(),
-  averageRank: natural.nullish(),
-  durationSeconds: positive,
+  durationSeconds: natural,
 });
 const guidePlayer = z.object({
   heroId: positive,
-  position: z.string(),
+  position: z.string().nullish(),
   isVictory: z.boolean(),
 });
 const guideReplay = z.object({
   matchId: positive,
   match: replayHeader.nullish(),
-  matchPlayer: guidePlayer.nullish(),
 });
 const guideRows = nullableList(z.object({ guides: nullableList(guideReplay) }));
 const replayPlayer = guidePlayer.extend({
-  abilities: nullableList(z.object({ abilityId: positive, level: natural })),
+  abilities: nullableList(z.object({ abilityId: natural, level: natural })),
   stats: z.object({
     networthPerMinute: numberList,
-    itemPurchases: nullableList(z.object({ itemId: positive, time: z.number().int() })),
+    itemPurchases: nullableList(z.object({ itemId: natural, time: z.number().int() })),
     inventoryReport: nullableList(z.object({
       neutral0: z.object({ itemId: natural.nullish() }).nullish(),
     }).nullable()),
@@ -94,24 +87,59 @@ export async function fetchHeroes(): Promise<Hero[]> {
   }));
 }
 
-export async function fetchMeta(heroes: Hero[]) {
-  const { constants, heroStats } = await stratzQuery(`{
-    constants { gameVersions { id name asOfDateTime } }
+export async function fetchLivePatch() {
+  const response = await fetch("https://www.dota2.com/datafeed/patchnoteslist?language=english", {
+    signal: AbortSignal.timeout(25_000),
+  });
+  if (!response.ok) throw new Error(`Valve patch list returned HTTP ${response.status}.`);
+  const { patches } = z.object({
+    patches: z.array(z.object({ patch_number: z.string(), patch_timestamp: positive })).min(1),
+  }).parse(await response.json());
+  const live = patches.filter((patch) => /^\d+\.\d+[a-z]?$/i.test(patch.patch_number))
+    .sort((a, b) => b.patch_timestamp - a.patch_timestamp || b.patch_number.localeCompare(a.patch_number, "en", { numeric: true }))[0];
+  if (!live) throw new Error("Valve supplied no recognizable Dota patch.");
+  const day = 86_400;
+  const family = live.patch_number.replace(/[a-z]$/i, "");
+  return {
+    name: live.patch_number,
+    cohortStarts: Math.ceil(live.patch_timestamp / day + 1) * day,
+    family: patches.filter((patch) => patch.patch_number.replace(/[a-z]$/i, "") === family)
+      .sort((a, b) => a.patch_timestamp - b.patch_timestamp).map((patch) => patch.patch_number),
+  };
+}
+
+function dayTimestamp(value: string | number): number {
+  if (typeof value === "string" && !/^\d+$/.test(value)) {
+    const result = Date.parse(value) / 1_000;
+    if (!Number.isFinite(result)) throw new Error(`Unrecognized STRATZ day: ${value}`);
+    return result;
+  }
+  const n = Number(value);
+  if (n > 1e12) return n / 1_000;
+  if (n > 1e9) return n;
+  if (/^20\d{6}$/.test(String(n))) {
+    const date = String(n).replace(/^(....)(..)(..)$/, "$1-$2-$3");
+    return Date.parse(date) / 1_000;
+  }
+  if (n >= 10_000 && n <= 100_000) return n * 86_400;
+  throw new Error(`Unrecognized STRATZ day: ${value}`);
+}
+
+export async function fetchMeta(heroes: Hero[], patch: Awaited<ReturnType<typeof fetchLivePatch>>) {
+  const { heroStats } = await stratzQuery(`{
     heroStats {
-      ${positions.map((pos) => `p${pos}: winGameVersion(
-        take: 2, bracketIds: [DIVINE, IMMORTAL], positionIds: [POSITION_${pos}],
+      ${positions.map((pos) => `p${pos}: winDay(
+        take: 14, bracketIds: [DIVINE, IMMORTAL], positionIds: [POSITION_${pos}],
         gameModeIds: [ALL_PICK_RANKED]
-      ) { heroId gameVersionId matchCount winCount }`).join("\n")}
+      ) { heroId day matchCount winCount }`).join("\n")}
     }
   }`, metadataSchema);
-  const current = constants.gameVersions
-    .filter((version) => /^\d+\.\d+[a-z]?$/i.test(version.name))
-    .sort((a, b) => b.asOfDateTime - a.asOfDateTime || b.id - a.id)[0];
-  if (!current) throw new Error("STRATZ supplied no recognizable Dota patch.");
   const rows = positions.flatMap((position) => heroStats[`p${position}`]
-    .filter((row) => row.gameVersionId === current.id && row.matchCount > 0)
+    .filter((row) => dayTimestamp(row.day) >= patch.cohortStarts && row.matchCount > 0)
     .map((row) => ({ ...row, position })));
-  if (!rows.length) throw new Error(`No Divine–Immortal ranked support META data for ${current.name}.`);
+  if (positions.some((pos) => !rows.some((row) => row.position === pos))) {
+    throw new Error(`No complete-day Divine and Immortal ranked support META data for ${patch.name}.`);
+  }
   const byRole = new Map<string, { matches: number; wins: number }>();
   for (const row of rows) {
     const key = `${row.heroId}:${row.position}`;
@@ -128,27 +156,25 @@ export async function fetchMeta(heroes: Hero[]) {
   }))).sort((a, b) => (b.matches / (matchesByRole.get(b.position) || 1)) - (a.matches / (matchesByRole.get(a.position) || 1)) ||
     (b.matches ? b.wins / b.matches : 0) - (a.matches ? a.wins / a.matches : 0) ||
     a.hero.id - b.hero.id || a.position - b.position);
-  return { current, order: order.map((row, index): MetaEntry => ({ ...row, rank: index + 1 })) };
+  return order.map((row, index): MetaEntry => ({ ...row, rank: index + 1 }));
 }
 
-function eligibleReplay(match: z.infer<typeof replayHeader>, version: number): boolean {
-  return match.gameVersionId === version && !match.leagueId &&
+function eligibleReplay(match: z.infer<typeof replayHeader>, cohortStarts: number): boolean {
+  return (match.startDateTime ?? 0) >= cohortStarts && match.durationSeconds > 0 && !match.leagueId &&
     (match.gameMode === "ALL_PICK_RANKED" || match.gameMode === 22);
 }
 
-async function discover(entries: MetaEntry[], version: number, config: GeneratorConfig) {
-  const mode = "isPro: false";
-  const detail = "matchId match { gameVersionId gameMode leagueId averageRank durationSeconds } matchPlayer { heroId position isVictory }";
+async function discover(entries: MetaEntry[], cohortStarts: number, config: GeneratorConfig) {
+  const detail = "matchId match { startDateTime gameMode leagueId durationSeconds }";
   const data = await stratzQuery(`{ heroStats {
-    ${entries.map(({ hero, position }, index) => `r${index}: guide(heroId: ${hero.id}, positionId: POSITION_${position}, ${mode}, take: ${config.evidencePageDepth}) {
+    ${entries.map(({ hero, position }, index) => `r${index}: guide(heroId: ${hero.id}, positionId: POSITION_${position}, isPro: false, take: ${config.evidencePageDepth}) {
       guides(take: ${config.evidencePageDepth}) { ${detail} }
     }`).join("\n")}
   } }`, z.object({ heroStats: z.record(z.string(), guideRows) }));
   return entries.map(({ hero, position }, index) => {
     if (!(`r${index}` in data.heroStats)) throw new Error(`Missing STRATZ guide response for ${hero.name} pos ${position}.`);
-    const ids = Object.values(data.heroStats[`r${index}`] ?? {}).flatMap((row) =>
-      (row.guides ?? []).filter(({ match, matchPlayer }) => match && eligibleReplay(match, version) &&
-        matchPlayer?.heroId === hero.id && matchPlayer.position === `POSITION_${position}`)
+    const ids = (data.heroStats[`r${index}`] ?? []).flatMap((row) =>
+      (row.guides ?? []).filter(({ match }) => match && eligibleReplay(match, cohortStarts))
         .map((entry) => entry.matchId));
     return [...new Set(ids)].slice(0, config.samplesPerGuide);
   });
@@ -171,6 +197,7 @@ function playerEvidence(id: number, duration: number, player: z.infer<typeof rep
     .map((ability) => [ability.level, { id: ability.abilityId, level: ability.level }]));
   return {
     id, duration, win: player.isVictory,
+    purchaseLog: Boolean(stats?.itemPurchases?.length),
     purchases: (stats?.itemPurchases ?? []).map((row) => ({ id: row.itemId, seconds: row.time })),
     neutrals, netWorth: stats?.networthPerMinute ?? [],
     skills: [...skills.values()].sort((a, b) => a.level - b.level),
@@ -181,21 +208,21 @@ type MatchGuideResult = { entry: MetaEntry; sample: SupportMatch[] };
 
 export async function fetchEvidence(
   entries: MetaEntry[],
-  version: number,
+  cohortStarts: number,
   config: GeneratorConfig,
 ): Promise<MatchGuideResult[]> {
-  const candidates = await discover(entries, version, config);
+  const candidates = await discover(entries, cohortStarts, config);
   const ids = [...new Set(candidates.flat())];
   const matches = new Map<number, z.infer<typeof replayMatch>>();
-  for (const batch of chunks(ids, 16)) {
+  for (const batch of chunks(ids, 10)) {
     const data = await stratzQuery(`{ matches(ids: [${batch.join(",")}]) {
-      id gameVersionId gameMode leagueId averageRank durationSeconds
+      id startDateTime gameMode leagueId durationSeconds
       players { heroId position isVictory abilities { abilityId level } stats {
         itemPurchases { itemId time } networthPerMinute inventoryReport { neutral0 { itemId } }
       } }
     } }`, z.object({ matches: z.array(replayMatch.nullable()) }));
     for (const match of data.matches) {
-      if (match && eligibleReplay(match, version)) matches.set(match.id, match);
+      if (match && eligibleReplay(match, cohortStarts)) matches.set(match.id, match);
     }
   }
   return entries.map((entry, index) => ({
@@ -210,10 +237,29 @@ export async function fetchEvidence(
   }));
 }
 
+export async function fetchNeutralUnlocks(family: string[]): Promise<Map<number, string>> {
+  const lines = await mapConcurrent(family, 4, async (patch) => {
+    const response = await fetch(`https://www.dota2.com/datafeed/patchnotes?version=${patch}&language=english`, {
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (!response.ok) throw new Error(`Valve patch notes for ${patch} returned HTTP ${response.status}.`);
+    const data = z.object({
+      neutral_items: nullableList(z.object({ ability_notes: nullableList(z.object({ note: z.string() })) })),
+    }).parse(await response.json());
+    return (data.neutral_items ?? []).flatMap((group) => group.ability_notes ?? []);
+  });
+  const unlocks = new Map<number, string>();
+  for (const { note } of lines.flat()) {
+    const match = note.match(/^Tier ([1-5]) - (\d+:\d{2})$/);
+    if (match) unlocks.set(Number(match[1]), match[2]);
+  }
+  return unlocks;
+}
+
 export async function fetchValveItems(): Promise<Map<number, Omit<Item, "cost">>> {
   const data = await valve("itemlist?language=english", z.object({ itemabilities: z.array(realItem).min(1) }));
   return new Map(data.itemabilities.filter((row) => row.name_loc).map((row) => [
-    row.id, { id: row.id, key: row.name, name: row.name_loc, tier: row.neutral_item_tier },
+    row.id, { id: row.id, key: row.name, name: row.name_loc, tier: row.neutral_item_tier + 1 },
   ]));
 }
 

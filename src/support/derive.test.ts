@@ -23,6 +23,7 @@ const abilities = new Map<number, Ability>([
 ]);
 const sample: SupportMatch[] = Array.from({ length: 6 }, (_, i) => ({
   id: 9000000000 + i, win: i < 3, duration: i === 5 ? 900 : 2_000,
+  purchaseLog: true,
   purchases: [
     { id: 2, seconds: -60 }, { id: 2, seconds: -55 },
     { id: 1, seconds: 500 }, { id: 1, seconds: 510 },
@@ -34,8 +35,8 @@ const sample: SupportMatch[] = Array.from({ length: 6 }, (_, i) => ({
 }));
 
 test("leaves unsupported windows empty and counts each purchase once per eligible replay", () => {
-  expect(deriveGuide(entry, patch, generatedAt, sample.slice(0, 4), items, abilities, config)).toBeUndefined();
-  const guide = deriveGuide(entry, patch, generatedAt, sample, items, abilities, config)!;
+  expect(deriveGuide(entry, patch, generatedAt, sample.slice(0, 4), items, abilities, config, new Map([[1, "0:00"], [2, "15:00"], [3, "30:00"], [4, "50:00"]]))).toBeUndefined();
+  const guide = deriveGuide(entry, patch, generatedAt, sample, items, abilities, config, new Map([[1, "0:00"], [2, "15:00"], [3, "30:00"], [4, "50:00"]]))!;
   const early = guide.groups.find((group) => group.label.startsWith("Early"))!;
   const mid = guide.groups.find((group) => group.label.startsWith("Mid"))!;
   expect(early.label).toBe("Early (7:00 to 17:00) [~3,200 gold]");

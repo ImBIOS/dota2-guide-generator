@@ -36,6 +36,7 @@ export type SupportMatch = {
   id: number;
   win: boolean;
   duration: number;
+  purchaseLog: boolean;
   purchases: TimedItem[];
   neutrals: TimedItem[];
   netWorth: (number | null)[];

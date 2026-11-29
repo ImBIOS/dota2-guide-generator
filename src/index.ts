@@ -5,7 +5,7 @@ import { loadConfig } from "./config.ts";
 import { deriveGuide } from "./support/derive.ts";
 import type { Item } from "./support/model.ts";
 import { renderMarkdown, renderNative } from "./support/render.ts";
-import { fetchAbilities, fetchEvidence, fetchHeroes, fetchItemDetails, fetchMeta, fetchValveItems, mapConcurrent } from "./support/source.ts";
+import { fetchAbilities, fetchEvidence, fetchHeroes, fetchItemDetails, fetchLivePatch, fetchMeta, fetchNeutralUnlocks, fetchValveItems, mapConcurrent } from "./support/source.ts";
 
 const { values } = parseArgs({
   options: { output: { type: "string", default: "dist" }, limit: { type: "string" } },
@@ -14,17 +14,20 @@ const limit = values.limit === undefined ? undefined : Number(values.limit);
 if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) throw new Error("--limit must be a positive integer.");
 
 const config = await loadConfig();
-const [heroes, itemIndex] = await Promise.all([fetchHeroes(), fetchValveItems()]);
-const { current, order } = await fetchMeta(heroes);
+const [heroes, itemIndex, live] = await Promise.all([fetchHeroes(), fetchValveItems(), fetchLivePatch()]);
+const [order, unlocks] = await Promise.all([fetchMeta(heroes, live), fetchNeutralUnlocks(live.family)]);
 const output = resolve(values.output);
 const generatedAt = new Date().toISOString();
 const items = new Map<number, Item>();
+const neutralTiers = new Map([...new Set([...itemIndex.values()].map(({ tier }) => tier).filter((tier) => tier > 0))]
+  .map((tier) => [tier, unlocks.get(tier)]));
 const abilities = new Map<number, Awaited<ReturnType<typeof fetchAbilities>>>();
 const targets = order.slice(0, limit);
 const manifest = {
   schemaVersion: 1,
-  patch: current.name,
+  patch: live.name,
   generatedAt,
+  cohortStarts: new Date(live.cohortStarts * 1_000).toISOString(),
   order: "Current-patch ranked All Pick Divine and Immortal pick share within position, then win rate.",
   requested: targets.length,
   guides: [] as {
@@ -37,11 +40,11 @@ const manifest = {
 };
 
 await Promise.all([mkdir(resolve(output, "builds"), { recursive: true }), mkdir(resolve(output, "guides"), { recursive: true })]);
-console.log(`Patch ${current.name}. Evaluating ${targets.length} hero-role pairs in META order.`);
+console.log(`Patch ${live.name}. Evaluating ${targets.length} hero-role pairs in META order.`);
 for (let offset = 0; offset < targets.length; offset += 4) {
   const batch = targets.slice(offset, offset + 4);
   const needed = batch.filter((entry) => entry.matches >= config.minMatches);
-  const results = needed.length ? await fetchEvidence(needed, current.id, config) : [];
+  const results = needed.length ? await fetchEvidence(needed, live.cohortStarts, config) : [];
   const samples = new Map(results.map(({ entry, sample }) => [entry.rank, sample]));
   const itemIds = results.flatMap(({ sample }) => sample.flatMap(({ purchases, neutrals }) =>
     [...purchases, ...neutrals].map(({ id }) => id)));
@@ -58,7 +61,7 @@ for (let offset = 0; offset < targets.length; offset += 4) {
       hero: entry.hero.name, heroId: entry.hero.id, position: entry.position, rank: entry.rank,
       matches: entry.matches, replaySample: sample.length,
     };
-    const guide = deriveGuide(entry, current.name, generatedAt, sample, items, abilities.get(entry.hero.id) ?? new Map(), config);
+    const guide = deriveGuide(entry, live.name, generatedAt, sample, items, abilities.get(entry.hero.id) ?? new Map(), config, neutralTiers);
     if (!guide) {
       const reason = entry.matches < config.minMatches ? "Ranked cohort below minimum" :
         sample.length < config.minMatches ? "Current-patch ranked replay sample below minimum" : "No supported recommendations in the replay sample";

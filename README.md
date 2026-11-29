@@ -17,9 +17,10 @@ Use `bun run generate --limit 8` to check the highest-ranked hero-role pairs. Ou
 
 ## Evidence
 
+- Valve's patch list sets the patch. Only matches from the first UTC day starting at least 24 hours after Valve's advertised patch date enter the cohort. This excludes the rollout window and avoids stale STRATZ version labels.
 - STRATZ Divine and Immortal ranked All Pick totals determine META order. The generator sorts by each hero's share of picks within the role and breaks ties by win rate.
 - The STRATZ guide feed provides the current-patch ranked All Pick replay sample. It supplies purchase events, net worth, ability points, and neutral inventory. This sample has different coverage from the aggregate META totals.
-- Phase headings show a typical net-worth benchmark, using the median at the end of the phase or at match end for shorter matches. Starting gold is the median observed spend. Boot and supply headings show observed timing and cost ranges. Neutral tiers use observed equip times.
+- Phase headings show a typical net-worth benchmark, using the median at the end of the phase or at match end for shorter matches. Starting gold is the median observed spend. Boot and supply headings show observed timing and cost ranges. Neutral tiers show Valve unlock times where available and observed equip times on individual items. The fifth tier is marked unavailable on patches with four tiers.
 - Item tooltips give a buy or use condition, sample sizes, timing, and observed win rate. Impact is the difference from the eligible sample's win rate in percentage points. Purchase timing and observed outcomes describe the sample.
 - The manifest reports generated guides and insufficient-evidence pairs. Each item, skill route, and talent also has minimum sample requirements. The generator uses the current patch only.
 
